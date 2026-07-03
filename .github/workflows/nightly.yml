@@ -1,0 +1,24 @@
+name: nightly-loop
+# Spec §1.7: nightly (always on, cheap): ingest -> encode -> advance states.
+# Runs against the production database; requires KALDUN_DB_URL secret.
+on:
+  schedule:
+    - cron: "0 6 * * *"
+  workflow_dispatch:
+
+jobs:
+  nightly:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: pip install -e './backend[live]'
+      - name: Advance the world state
+        env:
+          KALDUN_DB_URL: ${{ secrets.KALDUN_DB_URL }}
+          KALDUN_PANEL_SOURCE: live
+          KALDUN_NEWS_SOURCE: live
+        run: kaldun nightly

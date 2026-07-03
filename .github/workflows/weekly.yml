@@ -1,0 +1,23 @@
+name: weekly-loop
+# Spec §1.7: weekly (gated): fine-tune dynamics + decoders on the rolling window
+# and newly resolved questions; refit calibration; re-score frozen eval sets;
+# deploy only on no-regression. `kaldun weekly` exits nonzero if the gate fails.
+on:
+  schedule:
+    - cron: "0 7 * * 0"
+  workflow_dispatch:
+
+jobs:
+  weekly:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: pip install -e './backend[live]'
+      - name: Fine-tune, recalibrate, gate, deploy
+        env:
+          KALDUN_DB_URL: ${{ secrets.KALDUN_DB_URL }}
+        run: kaldun weekly

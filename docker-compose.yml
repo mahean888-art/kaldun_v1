@@ -1,0 +1,56 @@
+# Production-parity stack. The sandbox demo runs the same code on SQLite +
+# in-process cache; point KALDUN_DB_URL at the Postgres service to switch.
+services:
+  db:
+    image: timescale/timescaledb-ha:pg16  # Postgres 16 + TimescaleDB + pgvector
+    environment:
+      POSTGRES_USER: kaldun
+      POSTGRES_PASSWORD: kaldun
+      POSTGRES_DB: kaldun
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/home/postgres/pgdata/data
+      - ./infra/postgres-init.sql:/docker-entrypoint-initdb.d/init.sql
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+
+  api:
+    build:
+      context: ./backend
+    environment:
+      KALDUN_DB_URL: postgresql+psycopg://kaldun:kaldun@db:5432/kaldun
+      KALDUN_DATA_DIR: /data
+    volumes:
+      - kaldun-data:/data
+    ports:
+      - "8000:8000"
+    depends_on: [db, redis]
+    command: ["kaldun", "serve", "--host", "0.0.0.0"]
+
+  scheduler:
+    build:
+      context: ./backend
+    environment:
+      KALDUN_DB_URL: postgresql+psycopg://kaldun:kaldun@db:5432/kaldun
+      KALDUN_DATA_DIR: /data
+    volumes:
+      - kaldun-data:/data
+    depends_on: [db]
+    command: ["kaldun", "scheduler"]  # APScheduler: nightly 06:00 UTC, weekly Sun 07:00 UTC
+
+  ui:
+    build:
+      context: ./frontend
+    environment:
+      NEXT_PUBLIC_API_URL: http://localhost:8000
+    ports:
+      - "3000:3000"
+    depends_on: [api]
+
+volumes:
+  pgdata:
+  kaldun-data:
