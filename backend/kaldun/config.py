@@ -37,7 +37,7 @@ class Settings(BaseSettings):
     text_backend: str = "hashing"  # hashing | sentence-transformers
     st_model_name: str = "BAAI/bge-small-en-v1.5"  # or BAAI/bge-large-en-v1.5 on a GPU box
     embed_dim: int = 384
-    n_buckets: int = 8
+    n_buckets: int = 8  # must equal len(CANONICAL_BUCKETS)
     bucket_proj_dim: int = 16
 
     # --- model dimensions ---------------------------------------------------
@@ -67,7 +67,7 @@ class Settings(BaseSettings):
         default=None,
         validation_alias=AliasChoices("KALDUN_ANTHROPIC_API_KEY", "ANTHROPIC_API_KEY"),
     )
-    llm_model: str = "claude-haiku-4-5-20251001"
+    llm_model: str = "claude-opus-4-8"
 
     # --- serving --------------------------------------------------------------
     api_host: str = "0.0.0.0"

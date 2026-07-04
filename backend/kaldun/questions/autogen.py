@@ -83,6 +83,10 @@ def generate_questions(settings: Settings, tensor: AsOfTensor, truth: pd.DataFra
                         "horizon_days": h, "threshold": thr, "comparator": comparator,
                         "text": text, "outcome": bool(outcome), "resolved": bool(resolved),
                         "origin_idx": oi,
+                        # structured numerics for the proposition head: text embeddings
+                        # carry semantics, these carry the part text can't (the number)
+                        "thr_gap": float(np.clip(delta, -4.0, 4.0)),
+                        "direction": 1.0 if comparator == ">" else -1.0,
                     }
                 )
 

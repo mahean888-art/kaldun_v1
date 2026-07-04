@@ -19,6 +19,11 @@ import numpy as np
 from kaldun.config import Settings
 
 _TOKEN_RE = re.compile(r"[a-z0-9$%\.]+")
+_STOP = {
+    "the", "a", "an", "and", "or", "of", "to", "in", "on", "as", "at", "for", "by",
+    "is", "are", "was", "be", "with", "after", "amid", "its", "their", "from", "this",
+    "that", "it", "into", "over", "under", "near", "up", "down", "out", "off",
+}
 
 
 class TextEncoder(Protocol):
@@ -29,7 +34,11 @@ class TextEncoder(Protocol):
 
 
 class HashingTextEncoder:
-    """Signed feature hashing over words, word bigrams, and char 4-grams; L2-normalized."""
+    """Signed feature hashing over stopword-filtered words and word bigrams; L2-normalized.
+
+    Content words carry the topical signature — char n-grams were tested and blur
+    topic boundaries for short headline-length text, so they are deliberately omitted.
+    """
 
     def __init__(self, dim: int = 384):
         self.name = f"hashing-{dim}"
@@ -37,11 +46,10 @@ class HashingTextEncoder:
 
     @staticmethod
     def _tokens(text: str) -> list[str]:
-        words = _TOKEN_RE.findall(text.lower())
+        raw = _TOKEN_RE.findall(text.lower())
+        words = [w for w in raw if w not in _STOP]
         feats = list(words)
         feats += [f"{a}_{b}" for a, b in zip(words, words[1:], strict=False)]
-        joined = " ".join(words)
-        feats += [joined[i : i + 4] for i in range(0, max(0, len(joined) - 3), 2)]
         return feats
 
     def encode(self, texts: list[str]) -> np.ndarray:
