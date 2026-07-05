@@ -29,7 +29,7 @@ class ModelDims:
     n_series: int
     n_buckets: int
     embed_dim: int
-    bucket_proj: int = 16
+    bucket_proj: int = 48
     obs_dim: int = 128
     z_dim: int = 128
     hidden: int = 256
@@ -82,9 +82,16 @@ class WorldModel(nn.Module):
         Bn: torch.Tensor,  # (T, K)
         z0: torch.Tensor | None = None,
         bucket_dropout: float = 0.0,
+        numeric_block_masks: torch.Tensor | None = None,  # (B, f_num) bool, one row per panel block
+        numeric_block_dropout: float = 0.0,
         generator: torch.Generator | None = None,
     ) -> torch.Tensor:
-        """Run the GRU over history; returns Z (T, z_dim), one state per day."""
+        """Run the GRU over history; returns Z (T, z_dim), one state per day.
+
+        Both dropout channels force cross-modal redundancy: masked news makes occlusion
+        and no-news rollouts in-distribution; masked numeric blocks force the state to
+        actually read the news pathway (otherwise redundant numerics let it go deaf).
+        """
         T = X.shape[0]
         z = z0 if z0 is not None else torch.zeros(1, self.dims.z_dim, device=X.device)
         if bucket_dropout > 0:
@@ -93,6 +100,15 @@ class WorldModel(nn.Module):
             ).float()
             Bemb = Bemb * keep.unsqueeze(-1)
             Bn = Bn * keep
+        if numeric_block_dropout > 0 and numeric_block_masks is not None:
+            nb = numeric_block_masks.shape[0]
+            drop_day = torch.rand(T, generator=generator) < numeric_block_dropout
+            which = torch.randint(nb, (T,), generator=generator)
+            mask = torch.ones(T, X.shape[1], dtype=X.dtype)
+            rows = drop_day.nonzero(as_tuple=True)[0]
+            f_num = numeric_block_masks.shape[1]
+            mask[rows, :f_num] = (~numeric_block_masks[which[rows]]).float()
+            X = X * mask
         states = []
         for t in range(T):
             o = self.fuse(X[t : t + 1], Bemb[t : t + 1], Bn[t : t + 1])
@@ -102,6 +118,9 @@ class WorldModel(nn.Module):
 
     # ---- decoders ------------------------------------------------------------
     def obs_params(self, z: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        """(μ, σ) of next-day panel features. Level decoding: residual decoding was
+        tried and drift-spirals over 100+ step rollouts; the origin bias of level
+        decoding is corrected at rollout time instead (see rollout.py anchoring)."""
         out = self.obs_head(z)
         mu, logvar = out.chunk(2, dim=-1)
         logvar = torch.clamp(logvar, -9.0, 3.0)

@@ -170,16 +170,17 @@ class Engine:
         horizon_days = max(1, (rule.window_end - self.asof).days)
         p_cal = apply_calibration(self.calibrators, p_raw, horizon_days)
         lo_raw, hi_raw = _wilson(k, n)
-        lo = apply_calibration(self.calibrators, max(lo_raw, 1 / (n + 2)), horizon_days)
-        hi = apply_calibration(self.calibrators, min(hi_raw, 1 - 1 / (n + 2)), horizon_days)
+        # sampling uncertainty lives in count space; isotonic is a step function, so
+        # carry the raw Wilson half-width around the calibrated point
+        half = (hi_raw - lo_raw) / 2
         return Answer(
             question_id=question_id, p_raw=round(p_raw, 4), p_cal=round(p_cal, 4),
-            band_low=round(min(lo, p_cal), 4), band_high=round(max(hi, p_cal), 4),
+            band_low=round(max(0.0, p_cal - half), 4), band_high=round(min(1.0, p_cal + half), 4),
             method="rollout_count", horizon_days=horizon_days, outcomes=outcomes,
         )
 
     def answer_free_text(self, text: str, horizon_date: date,
-                         rule: "ResolutionRule | None" = None) -> Answer:
+                         rule: ResolutionRule | None = None) -> Answer:
         from kaldun.encoder.text import get_text_encoder
 
         enc = get_text_encoder(self.settings)
@@ -268,7 +269,7 @@ class Engine:
                 X2 = X.clone()
                 S = self.tensor.n_series
                 for j in idxs:
-                    X2[0, j] = self.tensor.X[t0, j]
+                    X2[0, j] = float(self.tensor.X[t0, j])
                     X2[0, S + j] = 0.0
                 alt = self.model.step(self.model.fuse(X2, Bemb, Bn), z_prev.unsqueeze(0))
                 contribs.append({"input": f"panel:{block}", "contribution":

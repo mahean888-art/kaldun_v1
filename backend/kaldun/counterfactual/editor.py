@@ -63,6 +63,10 @@ def _lexicon_parse(text: str) -> ParsedEdit:
             strength = s
 
     m = _CLAMP_RE.search(low)
+    duration: int | None = None
+    if m and m.group("n"):
+        unit_days = {"day": 1, "week": 5, "month": 21}[m.group("unit") or "month"]
+        duration = max(5, int(m.group("n")) * unit_days)
     if m:
         alias = m.group("series").strip()
         series = None
@@ -71,14 +75,15 @@ def _lexicon_parse(text: str) -> ParsedEdit:
                 series = ALIASES[key]
                 break
         if series:
-            n = int(m.group("n") or 3)
-            unit_days = {"day": 1, "week": 5, "month": 21}[m.group("unit") or "month"]
             ops.append(EditOp(kind="clamp", series_id=series, value=float(m.group("value")),
-                              duration_bdays=max(5, n * unit_days)))
+                              duration_bdays=duration or 63))
 
     for pat, kind, direction in _LEXICON:
         if re.search(pat, low):
-            ops.append(EditOp(kind=kind, direction=direction, strength=strength))
+            op = EditOp(kind=kind, direction=direction, strength=strength)
+            if duration is not None:
+                op.duration_bdays = duration
+            ops.append(op)
             break  # strongest single narrative op; clamps may coexist
 
     desc = f"{len(ops)} operation(s) parsed from: {text!r}" if ops else f"no-op: could not parse {text!r}"
@@ -102,10 +107,16 @@ def build_plan(settings: Settings, text: str, bucket_model: BucketModel) -> Scen
         headline, _bucket_truth = headline_for_edit(key, +1 if op.direction >= 0 else -1)
         emb = encoder.encode([headline])[0]
         bucket_id = int(bucket_model.assign(emb.reshape(1, -1))[0])  # same pipeline as real news
-        count = float(np.clip(3.0 * op.strength, 1.0, 8.0))  # article-count equivalent
+        # Evidence mimics the assumed world's wire: escalation is a heavy sustained flow,
+        # de-escalation of the geo complex is a *quiet* wire with sparse easing items —
+        # article count is a real signal channel, not just the embedding content.
+        if key in ("ceasefire", "geo") and op.direction < 0:
+            count = 1.0
+        else:
+            count = float(np.clip(5.0 * op.strength, 2.0, 10.0))
         injections.append(
             Injection(bucket_id=bucket_id, embedding=emb, count=count,
-                      start_offset=1, end_offset=max(3, op.duration_bdays))
+                      start_offset=1, end_offset=op.duration_bdays)
         )
         headlines.append(headline)
 

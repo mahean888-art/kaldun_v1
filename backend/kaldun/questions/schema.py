@@ -46,6 +46,15 @@ class ResolutionRule(BaseModel):
         )
 
 
+def _step_smooth(v: np.ndarray) -> np.ndarray:
+    """Rolling median before counting discrete policy moves: a true 25bp step survives
+    an 11-day median unchanged, mean-zero decoder noise does not. Applied identically
+    to realized history and rolled paths, so both evaluators share semantics."""
+    if len(v) < 5:
+        return v
+    return pd.Series(v).rolling(11, center=True, min_periods=1).median().to_numpy()
+
+
 def _cmp(v: float | np.ndarray, comparator: str, thr: float):
     if comparator == ">":
         return v > thr
@@ -72,9 +81,10 @@ def _aggregate(values: np.ndarray, dates: pd.DatetimeIndex, rule: ResolutionRule
     if rule.agg == "max_in_window":
         return float(np.max(v))
     if rule.agg == "abs_change":
-        return float(abs(v[-1] - v[0]))
+        vs = _step_smooth(v)
+        return float(abs(vs[-1] - vs[0]))
     if rule.agg in ("hike_count", "cut_count"):
-        wk = pd.Series(v, index=dd).resample("W-FRI").last().dropna().to_numpy()
+        wk = pd.Series(_step_smooth(v), index=dd).resample("W-FRI").last().dropna().to_numpy()
         dv = np.diff(wk)
         return float((dv > STEP).sum() if rule.agg == "hike_count" else (dv < -STEP).sum())
     if rule.agg == "consec_neg_quarters":

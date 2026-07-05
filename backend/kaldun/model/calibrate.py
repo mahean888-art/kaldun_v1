@@ -97,11 +97,18 @@ def fit_calibrators(bt: pd.DataFrame) -> dict[str, IsotonicRegression]:
     return cals
 
 
+SHRINK = 0.65  # blend toward identity: with ~1k validation points the isotonic fit is
+# plateau-heavy and collapses distinct rollout counts onto single steps, destroying the
+# board's resolution; the blend keeps monotone correction while preserving movement.
+# Shrinks toward 0 as the resolved-question ledger grows (continuous loop).
+
+
 def apply_calibration(cals: dict, p_raw: float, horizon_days: int) -> float:
     iso = cals.get(bucket_of(horizon_days))
     if iso is None:
         return float(p_raw)
-    return float(np.clip(iso.predict([p_raw])[0], 0.01, 0.99))
+    mapped = float(iso.predict([p_raw])[0])
+    return float(np.clip((1 - SHRINK) * mapped + SHRINK * p_raw, 0.01, 0.99))
 
 
 def _brier(p: np.ndarray, y: np.ndarray) -> float:

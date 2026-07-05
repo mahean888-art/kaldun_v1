@@ -25,7 +25,8 @@ class EditOp(BaseModel):
     strength: float = 1.0  # 0.5 mild .. 2.0 severe
     series_id: str | None = None  # clamp only
     value: float | None = None  # clamp only
-    duration_bdays: int = 10  # how long injected evidence persists
+    duration_bdays: int = 10_000  # "assume X" is a standing assumption: persists through
+    # the horizon unless the edit says otherwise ("for 3 months")
 
 
 class ParsedEdit(BaseModel):

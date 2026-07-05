@@ -3,12 +3,12 @@
 import json
 from datetime import timedelta
 
+import numpy as np
+
 from kaldun.db import Question, session_scope
 from kaldun.engine import Answer
 from kaldun.ledger.ledger import ledger_rows, resolve_due, write_forecast
 from kaldun.questions.schema import ResolutionRule
-
-import numpy as np
 
 
 def test_resolution_grades_forecasts(world):
@@ -47,6 +47,6 @@ def test_parser_threshold(world):
     assert p.kind == "threshold" and p.rule.series_id == "brent_spot"
     assert p.rule.comparator == ">" and p.rule.threshold == 110.0
 
-    p2 = parse_question("will gas hit 3.50 by end of September?", world.settings.asof_date)
+    p2 = parse_question("will gas fall below 3.50 by end of September?", world.settings.asof_date)
     assert p2.kind == "threshold" and p2.rule.series_id == "gasoline_retail"
     assert p2.rule.agg == "min_in_window"

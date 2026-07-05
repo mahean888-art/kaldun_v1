@@ -1,7 +1,7 @@
 """The leak-proofing tests: features at day t must be identical no matter how much
 future data exists, and vintage series must not be visible before publication."""
 
-from datetime import date, timedelta
+from datetime import timedelta
 
 import numpy as np
 import pandas as pd
@@ -36,6 +36,8 @@ def test_monthly_vintage_lag(world):
     prior month's print (ALFRED-style discipline)."""
     panel = load_panel_from_db()
     cpi = panel[panel.series_id == "cpi_headline_yoy"].sort_values("obs_date")
+    cpi = cpi[cpi.published_at <= world.settings.asof_date]  # the DB also holds the
+    # generator's hidden future (grading only); probe within the published world
     row = cpi.iloc[-8]  # a fully-published month, away from edges
     obs_end, published = row.obs_date, row.published_at
     probe = obs_end + timedelta(days=3)  # after month end, before the ~13th pub day

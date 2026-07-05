@@ -38,7 +38,7 @@ class Settings(BaseSettings):
     st_model_name: str = "BAAI/bge-small-en-v1.5"  # or BAAI/bge-large-en-v1.5 on a GPU box
     embed_dim: int = 384
     n_buckets: int = 8  # must equal len(CANONICAL_BUCKETS)
-    bucket_proj_dim: int = 16
+    bucket_proj_dim: int = 48  # room for content direction, not just activity level
 
     # --- model dimensions ---------------------------------------------------
     z_dim: int = 128

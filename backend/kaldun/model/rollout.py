@@ -69,11 +69,16 @@ def rollout(model: WorldModel, tensor: AsOfTensor, z0: torch.Tensor, start_idx: 
     future = pd.bdate_range(start_day + pd.Timedelta(days=1), periods=H)
     cal = torch.from_numpy(calendar_features(future))
 
+    from kaldun.data.panel.registry import REGISTRY_BY_ID
+
     lvl_mean = torch.from_numpy(np.asarray(tensor.norm["lvl_mean"], dtype=np.float32))
     lvl_std = torch.from_numpy(np.asarray(tensor.norm["lvl_std"], dtype=np.float32))
     log_mask = torch.tensor(
         [tensor.norm["transform"][s] == "log" for s in tensor.series_ids], dtype=torch.bool
     )
+    # decode onto each series' real value grid (25bp policy steps, integer counts):
+    # continuous decoder noise must not read as discrete regime moves
+    quant = torch.tensor([REGISTRY_BY_ID[s].quantize for s in tensor.series_ids])
     sidx = {s: i for i, s in enumerate(tensor.series_ids)}
 
     clamp_feats = [
@@ -86,15 +91,45 @@ def rollout(model: WorldModel, tensor: AsOfTensor, z0: torch.Tensor, start_idx: 
         for inj in spec.injections
     ]
 
+    # v0 dispersion guardrail, step series only: the Gaussian head over-disperses
+    # near-deterministic step processes (policy rate, membership counts), so their σ is
+    # capped at 3x empirical 1-day volatility. Continuous series keep the learned σ.
+    # The principled replacement is a discrete-move head (scaling item).
+    diffs = np.diff(tensor.X[:, : d.f_num], axis=0)
+    cap_np = 3.0 * diffs.std(axis=0) + 1e-4
+    quant_np = np.array([REGISTRY_BY_ID[s].quantize for s in tensor.series_ids])
+    step_feature = np.concatenate([quant_np > 0, quant_np > 0])  # level + chg channels
+    cap_np[~step_feature[: d.f_num]] = np.inf
+    sigma_cap = torch.from_numpy(cap_np.astype(np.float32))
+
+    # News flow persists: rollouts carry the trailing week's bucket evidence forward
+    # with a decaying weight (half-life ~15bd) instead of assuming the wire goes
+    # silent at t+1 — a hard stop reads to the state as instant de-escalation and
+    # produces a day-one cliff in decoded paths. Injections override their bucket.
+    lo = max(0, start_idx - 4)
+    carry_emb = torch.from_numpy(tensor.bucket_emb[lo : start_idx + 1].mean(axis=0))
+    carry_n = torch.from_numpy(tensor.bucket_n[lo : start_idx + 1].mean(axis=0))
+    norms = carry_emb.norm(dim=-1, keepdim=True).clamp(min=1e-9)
+    carry_emb = torch.where(norms > 1e-6, carry_emb / norms, carry_emb)
+    decay = 0.5 ** (1 / 15.0)
+
     gen = torch.Generator().manual_seed(spec.seed)
     z = z0.reshape(1, -1).repeat(P, 1)
     levels = torch.zeros(P, H, S)
+
+    # Forecast-origin anchoring: correct the decoder's state-conditional bias at the
+    # origin (rare crisis states decode regressed-to-mean levels) and decay the
+    # correction (~20bd half-life) as paths roll away from the anchor point.
+    with torch.no_grad():
+        mu0, _ = model.obs_params(z0.reshape(1, -1))
+    offset = torch.from_numpy(tensor.X[start_idx, : d.f_num]).unsqueeze(0) - mu0
+    anchor_decay = 0.5 ** (1 / 20.0)
 
     for h in range(H):
         off = h + 1
         mu, sigma = model.obs_params(z)
         eps = torch.randn(P, d.f_num, generator=gen)
-        xf = mu + sigma * eps
+        xf = mu + offset * (anchor_decay**off) + torch.minimum(sigma, sigma_cap) * eps
         for j, feat, o0, o1 in clamp_feats:
             if o0 <= off <= o1:
                 xf[:, j] = feat  # level channel
@@ -102,10 +137,12 @@ def rollout(model: WorldModel, tensor: AsOfTensor, z0: torch.Tensor, start_idx: 
 
         lv = xf[:, :S] * lvl_std + lvl_mean
         lv = torch.where(log_mask, torch.exp(torch.clamp(lv, -20, 20)), lv)
+        lv = torch.where(quant > 0, torch.round(lv / quant.clamp(min=1e-9)) * quant, lv)
         levels[:, h, :] = lv
 
-        b_emb = torch.zeros(P, d.n_buckets, d.embed_dim)
-        b_n = torch.zeros(P, d.n_buckets)
+        w = decay**off
+        b_emb = carry_emb.unsqueeze(0).repeat(P, 1, 1)
+        b_n = (carry_n * w).unsqueeze(0).repeat(P, 1)
         for b, emb, cnt, o0, o1 in inj_emb:
             if o0 <= off <= o1:
                 b_emb[:, b] = emb

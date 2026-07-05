@@ -109,27 +109,42 @@ def train(settings: Settings, epochs: int | None = None, resume_from: str | None
     # masks for the one-step loss: predict t+1 from z_t
     obs_train = train_mask[1:]
     obs_val = val_mask[1:]
-    best_val, best_state, patience, bad = float("inf"), None, 10, 0
+    best_val, best_state, patience, bad = float("inf"), None, 16, 0
     history = []
     t0 = time.time()
 
+    from kaldun.data.panel.registry import REGISTRY
+
+    blocks = sorted({sp.block for sp in REGISTRY})
+    sid_pos = {s: i for i, s in enumerate(tensor.series_ids)}
+    S = tensor.n_series
+    block_masks = torch.zeros(len(blocks), 2 * S, dtype=torch.bool)
+    for bi, b in enumerate(blocks):
+        for sp in REGISTRY:
+            if sp.block == b:
+                block_masks[bi, sid_pos[sp.id]] = True
+                block_masks[bi, S + sid_pos[sp.id]] = True
+
     for ep in range(epochs):
         model.train()
-        Z = model.filter_sequence(X, Bemb, Bn, bucket_dropout=0.15, generator=gen)
+        Z = model.filter_sequence(
+            X, Bemb, Bn, bucket_dropout=0.15,
+            numeric_block_masks=block_masks, numeric_block_dropout=0.35, generator=gen,
+        )
         mu, sigma = model.obs_params(Z[:-1])
         nll = gaussian_nll(target[1:], mu, sigma).mean(dim=-1)
         l_obs = nll[obs_train].mean()
 
         # k-step closed-loop refinement (trains the rollout distribution, batched origins)
         l_k = torch.tensor(0.0)
-        if ep >= 6:
+        if ep >= 8:
             S = tensor.n_series
-            n_org = 24
+            n_org = 16
             origins = torch.randint(30, int(train_mask.sum()) - 12, (n_org,), generator=gen)
             cal_all = X[:, 2 * S :]
             z = Z[origins]
             acc = []
-            for k in range(1, 9):
+            for k in range(1, 7):
                 m2, s2 = model.obs_params(z)
                 xf = m2 + s2 * torch.randn(m2.shape, generator=gen)
                 x_full = torch.cat([xf, cal_all[origins + k]], dim=-1)
@@ -148,7 +163,7 @@ def train(settings: Settings, epochs: int | None = None, resume_from: str | None
         logits = model.prop_logit(Z[q_origin[idx]], Qemb[idx], q_h[idx], q_num[idx])
         l_prop = bce(logits, q_y[idx])
 
-        loss = l_obs + 0.6 * l_k + settings.lambda_prop * l_prop
+        loss = l_obs + 0.3 * l_k + settings.lambda_prop * l_prop
         opt.zero_grad()
         loss.backward()
         torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
